@@ -21,6 +21,7 @@
   font-size: clamp(1.75rem, 6vw, 2.5rem);
   font-weight: normal;
   line-height: 1.1;
+  overflow-wrap: anywhere;
 }
 
 .brew-nav {
@@ -199,10 +200,38 @@
   gap: 0.25rem 0.75rem;
 }
 
-.brew-entry h2 {
+.brew-entry h2,
+.brew-entry h3 {
   margin: 0;
   font-family: Georgia, serif;
   font-size: 1.25rem;
+}
+
+.brew-entry h2 a {
+  color: #633521;
+  text-underline-offset: 0.2em;
+}
+
+.coffee-bag-section {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.coffee-bag-section + .coffee-bag-section {
+  margin-top: 1.5rem;
+}
+
+.coffee-bag-section h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.coffee-bag-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
 }
 
 .brew-entry time,

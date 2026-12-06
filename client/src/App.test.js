@@ -60,7 +60,7 @@ test('saves a new coffee, duration, and outcome and links to the coffee history'
   expect(await screen.findByRole('status')).toHaveTextContent('Brew saved.');
   expect(screen.getByLabelText('Coffee (g)')).toHaveValue(null);
   expect(screen.getByLabelText('Coffee', { exact: true })).toHaveValue('7');
-  expect(screen.getByRole('link', { name: 'View this coffee’s brews' })).toHaveAttribute('href', '/brews?coffee=7');
+  expect(screen.getByRole('link', { name: 'View this coffee’s brews' })).toHaveAttribute('href', '/coffees/7');
 });
 
 test('opens the homepage with links to logging and history', () => {
@@ -170,6 +170,7 @@ test('shows saved brews and filters the attempts for each coffee', async () => {
   expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/');
 
   const [first, second] = await screen.findAllByRole('listitem');
+  expect(within(first).getByRole('link', { name: 'House roast' })).toHaveAttribute('href', '/coffees/5');
   expect(first).toHaveTextContent('Espresso');
   expect(first).toHaveTextContent('Yield36 g');
   expect(first).toHaveTextContent('28 sec');
@@ -195,4 +196,79 @@ test('can retry loading history and shows an empty state', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your brews.');
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText('No brews logged yet.')).toBeInTheDocument();
+});
+
+const previousEspresso = {
+  id: 7,
+  method: 'espresso',
+  coffeeId: 5,
+  coffeeName: 'House roast',
+  coffeeGrams: 18.5,
+  waterGrams: null,
+  yieldGrams: 37,
+  grindSetting: '5',
+  durationSeconds: 29,
+  outcome: 'getting-close',
+  tastingNote: 'A bit sharp',
+  loggedAt: '2026-12-06T15:00:00Z',
+};
+
+test('shows the latest recipe and earlier attempts on the coffee page', async () => {
+  window.history.replaceState(null, '', '/coffees/5');
+  const earlier = { ...previousEspresso, id: 6, grindSetting: '6', outcome: 'needs-adjustment', tastingNote: 'Sour' };
+  brewRequests.mockResolvedValue({
+    ok: true, json: async () => ({ coffee: { id: 5, name: 'House roast' }, brews: [previousEspresso, earlier] }),
+  });
+  render(<App />);
+
+  expect(await screen.findByRole('heading', { level: 1, name: 'House roast' })).toBeInTheDocument();
+  const latest = within(screen.getByRole('region', { name: 'Latest recipe' }));
+  expect(latest.getByText('29 sec')).toBeInTheDocument();
+  expect(latest.getByRole('link', { name: 'Brew again' })).toHaveAttribute('href', '/brews/new?repeat=7');
+  expect(within(screen.getByRole('region', { name: 'Earlier attempts' })).getByText('Sour')).toBeInTheDocument();
+  expect(brewRequests).toHaveBeenCalledWith('/api/coffees/5', expect.anything());
+});
+
+test('Brew again prefills the selected recipe and lets the new attempt be saved separately', async () => {
+  window.history.replaceState(null, '', '/brews/new?repeat=7');
+  brewRequests
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ brew: previousEspresso }) })
+    .mockResolvedValueOnce({ ok: true });
+  render(<App />);
+
+  expect(await screen.findByLabelText('Coffee', { exact: true })).toHaveValue('5');
+  expect(screen.getByLabelText('Brew method')).toHaveValue('espresso');
+  expect(screen.getByLabelText('Coffee (g)')).toHaveValue(18.5);
+  expect(screen.getByLabelText('Beverage yield (g)')).toHaveValue(37);
+  expect(screen.getByLabelText('Grind setting')).toHaveValue('5');
+  expect(screen.getByLabelText('Minutes')).toHaveValue(0);
+  expect(screen.getByLabelText('Seconds')).toHaveValue(29);
+  expect(screen.getByLabelText(/brew result/i)).toHaveValue('');
+  expect(screen.getByLabelText(/tasting note/i)).toHaveValue('');
+  expect(brewRequests).toHaveBeenCalledTimes(1);
+
+  fireEvent.change(screen.getByLabelText('Grind setting'), { target: { value: '4' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save brew' }));
+  const [url, request] = brewRequests.mock.calls[1];
+  expect(url).toBe('/api/brews');
+  expect(JSON.parse(request.body)).toEqual({
+    method: 'espresso',
+    coffeeId: 5,
+    coffeeGrams: 18.5,
+    yieldGrams: 37,
+    grindSetting: '4',
+    durationSeconds: 29,
+    outcome: null,
+    tastingNote: '',
+  });
+  expect(await screen.findByRole('status')).toHaveTextContent('Brew saved.');
+});
+
+test('a missing recipe offers a blank brew form', async () => {
+  window.history.replaceState(null, '', '/brews/new?repeat=999');
+  brewRequests.mockResolvedValue({ ok: false, status: 404 });
+  render(<App />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Saved brew not found.');
+  expect(screen.getByRole('link', { name: 'Start a new brew' })).toHaveAttribute('href', '/brews/new');
+  expect(screen.queryByRole('button', { name: 'Save brew' })).not.toBeInTheDocument();
 });

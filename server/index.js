@@ -7,6 +7,21 @@ const brewMethods = new Set(['aeropress', 'espresso', 'pour-over', 'french-press
 const brewOutcomes = new Set(['needs-adjustment', 'getting-close', 'dialed-in']);
 const clientBuild = path.join(__dirname, '..', 'client', 'build');
 const clientIndex = path.join(clientBuild, 'index.html');
+const brewQuery = `
+    SELECT brews.id, brews.method, coffee_grams AS coffeeGrams, water_grams AS waterGrams, yield_grams AS yieldGrams,
+           grind_setting AS grindSetting, tasting_note AS tastingNote, coffee_id AS coffeeId, coffees.name AS coffeeName,
+           duration_seconds AS durationSeconds, outcome, strftime('%Y-%m-%dT%H:%M:%SZ', logged_at) AS loggedAt
+    FROM brews
+    LEFT JOIN coffees ON brews.coffee_id = coffees.id
+`;
+const newestFirst = 'ORDER BY logged_at DESC, brews.id DESC';
+
+function findById(statement, value) {
+    const id = Number(value);
+    if (/^[1-9]\d*$/.test(value) && Number.isSafeInteger(id)) {
+        return statement.get(id);
+    }
+}
 
 function createApp(database) {
     const app = express();
@@ -15,14 +30,9 @@ function createApp(database) {
                            coffee_id, duration_seconds, outcome)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const listBrews = database.prepare(`
-        SELECT brews.id, brews.method, coffee_grams AS coffeeGrams, water_grams AS waterGrams, yield_grams AS yieldGrams,
-               grind_setting AS grindSetting, tasting_note AS tastingNote, coffee_id AS coffeeId, coffees.name AS coffeeName,
-               duration_seconds AS durationSeconds, outcome, strftime('%Y-%m-%dT%H:%M:%SZ', logged_at) AS loggedAt
-        FROM brews
-        LEFT JOIN coffees ON brews.coffee_id = coffees.id
-        ORDER BY logged_at DESC, brews.id DESC
-    `);
+    const listBrews = database.prepare(`${brewQuery} ${newestFirst}`);
+    const listCoffeeBrews = database.prepare(`${brewQuery} WHERE brews.coffee_id = ? ${newestFirst}`);
+    const getBrew = database.prepare(`${brewQuery} WHERE brews.id = ?`);
     const listCoffees = database.prepare('SELECT id, name FROM coffees ORDER BY name, id');
     const getCoffee = database.prepare('SELECT id, name FROM coffees WHERE id = ?');
     const findCoffeeByName = database.prepare('SELECT id, name FROM coffees WHERE name = ?');
@@ -39,8 +49,20 @@ function createApp(database) {
         res.set('Cache-Control', 'no-store').json({ brews: listBrews.all() });
     });
 
+    app.get('/api/brews/:id', (req, res) => {
+        const brew = findById(getBrew, req.params.id);
+        if (!brew) return res.status(404).json({ error: 'Brew not found.' });
+        return res.set('Cache-Control', 'no-store').json({ brew });
+    });
+
     app.get('/api/coffees', (req, res) => {
         res.set('Cache-Control', 'no-store').json({ coffees: listCoffees.all() });
+    });
+
+    app.get('/api/coffees/:id', (req, res) => {
+        const coffee = findById(getCoffee, req.params.id);
+        if (!coffee) return res.status(404).json({ error: 'Coffee not found.' });
+        return res.set('Cache-Control', 'no-store').json({ coffee, brews: listCoffeeBrews.all(coffee.id) });
     });
 
     app.post('/api/brews', express.json({ limit: '16kb' }), (req, res) => {
@@ -111,7 +133,7 @@ function createApp(database) {
 
     if (existsSync(clientIndex)) {
         app.use(express.static(clientBuild));
-        app.get(['/brews', '/brews/new'], (req, res) => {
+        app.get(['/brews', '/brews/new', /^\/coffees\/[1-9]\d*\/?$/], (req, res) => {
             res.sendFile(clientIndex);
         });
     } else {

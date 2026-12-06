@@ -101,6 +101,19 @@ test('saves and lists all supported brew methods and rejects invalid entries', a
         const coffeesResponse = await fetch(new URL('/api/coffees', url));
         assert.deepEqual(await coffeesResponse.json(), { coffees: [loggedCoffee] });
 
+        const coffee = await fetch(new URL(`/api/coffees/${loggedCoffee.id}`, url));
+        assert.equal(coffee.status, 200);
+        assert.deepEqual(await coffee.json(), { coffee: loggedCoffee, brews: brews.slice(0, 3) });
+
+        const recipe = await fetch(`${url}/${ids[3]}`);
+        assert.equal(recipe.status, 200);
+        assert.deepEqual(await recipe.json(), { brew: brews[2] });
+
+        const missingCoffee = await fetch(new URL('/api/coffees/999', url));
+        assert.equal(missingCoffee.status, 404);
+        const invalidBrewId = await fetch(`${url}/1.5`);
+        assert.equal(invalidBrewId.status, 404);
+
         const reopened = openDatabase(dbPath);
         try {
             const row = reopened.prepare(`

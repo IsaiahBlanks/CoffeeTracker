@@ -1,33 +1,19 @@
-import BrewForm from './BrewForm';
+import BrewForm, { RepeatBrewForm } from './BrewForm';
 import BrewHistory from './BrewHistory';
+import BrewPage from './BrewPage';
+import CoffeeBag from './CoffeeBag';
 import './App.css';
 
 const logPage = { path: '/brews/new', title: 'Log a brew' };
 const historyPage = { path: '/brews', title: 'Brew history' };
 
-function BrewPage({ title, otherPage, children }) {
-  return (
-    <main className="brew-page">
-      <section className="brew-card" aria-labelledby="brew-heading">
-        {otherPage && (
-          <nav className="brew-nav" aria-label="Coffee Tracker">
-            <a href="/">Home</a>
-            <a href={otherPage.path}>{otherPage.title}</a>
-          </nav>
-        )}
-        <h1 id="brew-heading">{title}</h1>
-        {children}
-      </section>
-    </main>
-  );
-}
-
 function App() {
   const path = window.location.pathname.replace(/\/$/, '');
   if (path === logPage.path) {
+    const repeatId = new URLSearchParams(window.location.search).get('repeat');
     return (
-      <BrewPage title={logPage.title} otherPage={historyPage}>
-        <BrewForm />
+      <BrewPage title={repeatId ? 'Brew again' : logPage.title} otherPage={historyPage}>
+        {repeatId ? <RepeatBrewForm brewId={repeatId} /> : <BrewForm />}
       </BrewPage>
     );
   }
@@ -37,6 +23,10 @@ function App() {
         <BrewHistory />
       </BrewPage>
     );
+  }
+  const coffeePath = path.match(/^\/coffees\/([1-9]\d*)$/);
+  if (coffeePath) {
+    return <CoffeeBag coffeeId={coffeePath[1]} historyPage={historyPage} />;
   }
   return (
     <BrewPage title="Coffee Tracker">

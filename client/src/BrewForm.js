@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import brewMethods from './brewMethods';
 import brewOutcomes from './brewOutcomes';
+import useBrewResource from './useBrewResource';
 
 const emptyBrew = {
   coffeeId: '',
@@ -16,6 +17,21 @@ const emptyBrew = {
 };
 
 const saveError = 'Could not save your brew. Please try again.';
+
+function previousBrewSettings(recipe) {
+  if (!recipe) return emptyBrew;
+
+  return {
+    ...emptyBrew,
+    coffeeId: recipe.coffeeId?.toString() ?? '',
+    coffeeGrams: recipe.coffeeGrams.toString(),
+    waterGrams: recipe.waterGrams?.toString() ?? '',
+    yieldGrams: recipe.yieldGrams?.toString() ?? '',
+    grindSetting: recipe.grindSetting,
+    minutes: recipe.durationSeconds == null ? '' : String(Math.floor(recipe.durationSeconds / 60)),
+    seconds: recipe.durationSeconds == null ? '' : String(recipe.durationSeconds % 60),
+  };
+}
 
 function FieldError({ name, error }) {
   if (!error) return null;
@@ -45,9 +61,9 @@ function NumberField({ name, label, value, onChange, error, step = 1, max, requi
   );
 }
 
-function BrewForm() {
-  const [method, setMethod] = useState('aeropress');
-  const [brew, setBrew] = useState(emptyBrew);
+function BrewForm({ recipe }) {
+  const [method, setMethod] = useState(recipe?.method ?? 'aeropress');
+  const [brew, setBrew] = useState(() => previousBrewSettings(recipe));
   const [coffees, setCoffees] = useState(null);
   const [coffeeLoadFailed, setCoffeeLoadFailed] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -72,7 +88,7 @@ function BrewForm() {
         if (!controller.signal.aborted) setCoffees(savedCoffees);
       } catch {
         if (!controller.signal.aborted) {
-          setCoffees([]);
+          setCoffees(recipe?.coffeeId == null ? [] : [{ id: recipe.coffeeId, name: recipe.coffeeName }]);
           setCoffeeLoadFailed(true);
         }
       }
@@ -80,7 +96,7 @@ function BrewForm() {
 
     loadCoffees();
     return () => controller.abort();
-  }, []);
+  }, [recipe]);
 
   function changeField(event) {
     const { name, value } = event.target;
@@ -177,7 +193,7 @@ function BrewForm() {
       <fieldset className="brew-fields" disabled={isSaving}>
         {coffees === null && <p className="brew-coffee-message" role="status">Loading coffees…</p>}
         {coffeeLoadFailed && (
-          <p className="brew-coffee-message" role="status">Could not load saved coffees. Enter a coffee name to continue.</p>
+          <p className="brew-coffee-message" role="status">Could not load the coffee list.</p>
         )}
         {coffees?.length > 0 && (
           <div className="brew-field">
@@ -309,11 +325,28 @@ function BrewForm() {
         </p>
       )}
       {feedback?.coffeeId && (
-        <a className="brew-coffee-history-link" href={`/brews?coffee=${feedback.coffeeId}`}>
+        <a className="brew-coffee-history-link" href={`/coffees/${feedback.coffeeId}`}>
           View this coffee’s brews
         </a>
       )}
     </form>
+  );
+}
+
+export function RepeatBrewForm({ brewId }) {
+  const [result, reload] = useBrewResource(`/api/brews/${encodeURIComponent(brewId)}`);
+
+  if (result.status === 'loaded') return <BrewForm recipe={result.data.brew} />;
+  if (result.status === 'loading') return <p role="status">Loading recipe…</p>;
+
+  return (
+    <div className="brew-history-error">
+      <p className="brew-error" role="alert">
+        {result.status === 'missing' ? 'Saved brew not found.' : 'Could not load this recipe.'}
+      </p>
+      {result.status === 'error' && <button className="brew-link-button" type="button" onClick={reload}>Try again</button>}
+      <a className="brew-coffee-history-link" href="/brews/new">Start a new brew</a>
+    </div>
   );
 }
 
