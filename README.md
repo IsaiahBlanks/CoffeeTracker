@@ -1,6 +1,6 @@
 # Coffee Tracker
 
-Log AeroPress brews with coffee and water weights, a grind setting, and an optional tasting note. The React app sends brews to the Express server, which saves them in a local SQLite file.
+Log AeroPress, espresso, pour-over, and French press brews and review them in Brew History. Track coffee weight, water input or espresso yield, grind setting, and an optional tasting note. Express saves brews in a local SQLite file.
 
 ## Set up a fresh clone
 
@@ -42,3 +42,5 @@ CI=true npm --prefix client test -- --runInBand
 npm --prefix server test
 npm --prefix client run build
 ```
+
+After building the client, you can run just `npm --prefix server start` and open [http://localhost:5000](http://localhost:5000) to use the built app.
