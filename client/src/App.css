@@ -90,8 +90,31 @@
   resize: vertical;
 }
 
-.brew-field input[aria-invalid="true"] {
+.brew-field input[aria-invalid="true"],
+.brew-field select[aria-invalid="true"] {
   border-color: #9b2a1c;
+}
+
+.brew-time {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.brew-time legend {
+  margin-bottom: 0.375rem;
+  padding: 0;
+  font-weight: 650;
+}
+
+.brew-time label,
+.brew-coffee-message {
+  color: #66544a;
+}
+
+.brew-coffee-message {
+  margin: 0;
 }
 
 .brew-submit,
@@ -140,6 +163,18 @@
   color: #235a37;
 }
 
+.brew-coffee-history-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: #633521;
+  text-underline-offset: 0.2em;
+}
+
+.brew-history-filter {
+  margin-bottom: 1rem;
+}
+
 .brew-history {
   display: grid;
   gap: 0.75rem;
@@ -171,9 +206,14 @@
 }
 
 .brew-entry time,
+.brew-entry-method,
 .brew-measurements dt {
   color: #66544a;
   font-size: 0.875rem;
+}
+
+.brew-entry-method {
+  margin: 0.25rem 0 0;
 }
 
 .brew-measurements {

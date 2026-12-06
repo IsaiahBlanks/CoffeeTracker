@@ -1,49 +1,122 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import brewMethods from './brewMethods';
+import brewOutcomes from './brewOutcomes';
 
 const emptyBrew = {
+  coffeeId: '',
+  coffeeName: '',
   coffeeGrams: '',
   waterGrams: '',
   yieldGrams: '',
   grindSetting: '',
+  minutes: '',
+  seconds: '',
+  outcome: '',
   tastingNote: '',
 };
 
 const saveError = 'Could not save your brew. Please try again.';
 
+function FieldError({ name, error }) {
+  if (!error) return null;
+  return <p id={`${name}-error`} className="brew-error" role="alert">{error}</p>;
+}
+
+function NumberField({ name, label, value, onChange, error, step = 1, max, required, groupError }) {
+  return (
+    <div className="brew-field">
+      <label htmlFor={name}>{label}</label>
+      <input
+        id={name}
+        name={name}
+        type="number"
+        inputMode={step === 'any' ? 'decimal' : 'numeric'}
+        min="0"
+        max={max}
+        step={step}
+        required={required}
+        value={value}
+        onChange={onChange}
+        aria-invalid={Boolean(error || groupError)}
+        aria-describedby={error ? `${name}-error` : groupError}
+      />
+      <FieldError name={name} error={error} />
+    </div>
+  );
+}
+
 function BrewForm() {
   const [method, setMethod] = useState('aeropress');
   const [brew, setBrew] = useState(emptyBrew);
+  const [coffees, setCoffees] = useState(null);
+  const [coffeeLoadFailed, setCoffeeLoadFailed] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [feedback, setFeedback] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const isEspresso = method === 'espresso';
   const liquidField = isEspresso ? 'yieldGrams' : 'waterGrams';
+  const addingCoffee = brew.coffeeId === 'new' || coffees?.length === 0;
   const quantities = [
     { name: 'coffeeGrams', label: 'Coffee (g)' },
     { name: liquidField, label: isEspresso ? 'Beverage yield (g)' : 'Water (g)' },
   ];
 
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadCoffees() {
+      try {
+        const response = await fetch('/api/coffees', { signal: controller.signal });
+        if (!response.ok) throw new Error('Could not load coffees');
+        const { coffees: savedCoffees } = await response.json();
+        if (!controller.signal.aborted) setCoffees(savedCoffees);
+      } catch {
+        if (!controller.signal.aborted) {
+          setCoffees([]);
+          setCoffeeLoadFailed(true);
+        }
+      }
+    }
+
+    loadCoffees();
+    return () => controller.abort();
+  }, []);
+
   function changeField(event) {
     const { name, value } = event.target;
     setBrew((current) => ({ ...current, [name]: value }));
-    setFieldErrors((current) => ({ ...current, [name]: undefined }));
+    setFieldErrors((current) => ({
+      ...current,
+      [name]: undefined,
+      ...(name === 'minutes' || name === 'seconds' ? { duration: undefined } : {}),
+    }));
   }
 
   async function saveBrew(event) {
     event.preventDefault();
-    if (isSaving) return;
+    if (isSaving || coffees === null) return;
     setFeedback(null);
 
+    const minutes = Number(brew.minutes);
+    const seconds = Number(brew.seconds);
+    const durationSeconds = minutes * 60 + seconds;
     const payload = {
       method,
+      ...(addingCoffee ? { coffeeName: brew.coffeeName.trim() } : { coffeeId: Number(brew.coffeeId) }),
       coffeeGrams: Number(brew.coffeeGrams),
       [liquidField]: Number(brew[liquidField]),
       grindSetting: brew.grindSetting.trim(),
+      durationSeconds,
+      outcome: brew.outcome || null,
       tastingNote: brew.tastingNote.trim(),
     };
 
     const errors = {};
+    if (addingCoffee && !payload.coffeeName) {
+      errors.coffeeName = 'Enter a coffee or bag name.';
+    } else if (!addingCoffee && !brew.coffeeId) {
+      errors.coffeeId = 'Choose a coffee.';
+    }
     for (const { name } of quantities) {
       if (!Number.isFinite(payload[name]) || payload[name] <= 0) {
         errors[name] = 'Enter an amount greater than 0 g.';
@@ -52,11 +125,21 @@ function BrewForm() {
     if (!payload.grindSetting) {
       errors.grindSetting = 'Enter your grind setting.';
     }
+    if (!Number.isSafeInteger(minutes) || minutes < 0) {
+      errors.minutes = 'Enter a whole number of minutes.';
+    }
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 59) {
+      errors.seconds = 'Enter seconds from 0 to 59.';
+    }
+    if (!errors.minutes && !errors.seconds && (!Number.isSafeInteger(durationSeconds) || durationSeconds <= 0)) {
+      errors.duration = 'Enter a brew time greater than zero.';
+    }
     setFieldErrors(errors);
 
     const firstInvalidField = Object.keys(errors)[0];
     if (firstInvalidField) {
-      event.currentTarget.elements.namedItem(firstInvalidField).focus();
+      const fieldToFocus = firstInvalidField === 'duration' ? 'minutes' : firstInvalidField;
+      event.currentTarget.elements.namedItem(fieldToFocus).focus();
       return;
     }
 
@@ -68,8 +151,16 @@ function BrewForm() {
         body: JSON.stringify(payload),
       });
       if (response.ok) {
-        setBrew(emptyBrew);
-        setFeedback({ text: 'Brew saved.', isError: false });
+        let coffeeId = brew.coffeeId;
+        if (addingCoffee) {
+          const { coffee } = await response.json();
+          setCoffees((current) => [...current.filter(({ id }) => id !== coffee.id), coffee]
+            .sort((first, second) => first.name.localeCompare(second.name)));
+          setCoffeeLoadFailed(false);
+          coffeeId = String(coffee.id);
+        }
+        setBrew({ ...emptyBrew, coffeeId });
+        setFeedback({ text: 'Brew saved.', isError: false, coffeeId });
       } else {
         const result = await response.json().catch(() => null);
         setFeedback({ text: result?.error || saveError, isError: true });
@@ -84,6 +175,45 @@ function BrewForm() {
   return (
     <form onSubmit={saveBrew} noValidate>
       <fieldset className="brew-fields" disabled={isSaving}>
+        {coffees === null && <p className="brew-coffee-message" role="status">Loading coffees…</p>}
+        {coffeeLoadFailed && (
+          <p className="brew-coffee-message" role="status">Could not load saved coffees. Enter a coffee name to continue.</p>
+        )}
+        {coffees?.length > 0 && (
+          <div className="brew-field">
+            <label htmlFor="coffeeId">Coffee</label>
+            <select
+              id="coffeeId"
+              name="coffeeId"
+              value={brew.coffeeId}
+              onChange={changeField}
+              required
+              aria-invalid={Boolean(fieldErrors.coffeeId)}
+              aria-describedby={fieldErrors.coffeeId ? 'coffeeId-error' : undefined}
+            >
+              <option value="">Choose a coffee</option>
+              {coffees.map((coffee) => <option key={coffee.id} value={coffee.id}>{coffee.name}</option>)}
+              <option value="new">Add a coffee</option>
+            </select>
+            <FieldError name="coffeeId" error={fieldErrors.coffeeId} />
+          </div>
+        )}
+        {addingCoffee && (
+          <div className="brew-field">
+            <label htmlFor="coffeeName">Coffee or bag name</label>
+            <input
+              id="coffeeName"
+              name="coffeeName"
+              maxLength={120}
+              value={brew.coffeeName}
+              onChange={changeField}
+              required
+              aria-invalid={Boolean(fieldErrors.coffeeName)}
+              aria-describedby={fieldErrors.coffeeName ? 'coffeeName-error' : undefined}
+            />
+            <FieldError name="coffeeName" error={fieldErrors.coffeeName} />
+          </div>
+        )}
         <div className="brew-field">
           <label htmlFor="method">Brew method</label>
           <select id="method" value={method} onChange={(event) => setMethod(event.target.value)}>
@@ -94,26 +224,16 @@ function BrewForm() {
         </div>
         <div className="brew-quantities">
           {quantities.map(({ name, label }) => (
-            <div className="brew-field" key={name}>
-              <label htmlFor={name}>{label}</label>
-              <input
-                id={name}
-                name={name}
-                type="number"
-                inputMode="decimal"
-                step="any"
-                required
-                value={brew[name]}
-                onChange={changeField}
-                aria-invalid={Boolean(fieldErrors[name])}
-                aria-describedby={fieldErrors[name] ? `${name}-error` : undefined}
-              />
-              {fieldErrors[name] && (
-                <p id={`${name}-error`} className="brew-error" role="alert">
-                  {fieldErrors[name]}
-                </p>
-              )}
-            </div>
+            <NumberField
+              key={name}
+              name={name}
+              label={label}
+              value={brew[name]}
+              onChange={changeField}
+              error={fieldErrors[name]}
+              step="any"
+              required
+            />
           ))}
         </div>
         <div className="brew-field">
@@ -129,11 +249,39 @@ function BrewForm() {
             aria-invalid={Boolean(fieldErrors.grindSetting)}
             aria-describedby={fieldErrors.grindSetting ? 'grindSetting-error' : undefined}
           />
-          {fieldErrors.grindSetting && (
-            <p id="grindSetting-error" className="brew-error" role="alert">
-              {fieldErrors.grindSetting}
-            </p>
-          )}
+          <FieldError name="grindSetting" error={fieldErrors.grindSetting} />
+        </div>
+        <fieldset className="brew-time">
+          <legend>Brew time</legend>
+          <div className="brew-quantities">
+            <NumberField
+              name="minutes"
+              label="Minutes"
+              value={brew.minutes}
+              onChange={changeField}
+              error={fieldErrors.minutes}
+              groupError={fieldErrors.duration ? 'duration-error' : undefined}
+            />
+            <NumberField
+              name="seconds"
+              label="Seconds"
+              value={brew.seconds}
+              onChange={changeField}
+              error={fieldErrors.seconds}
+              groupError={fieldErrors.duration ? 'duration-error' : undefined}
+              max={59}
+            />
+          </div>
+          <FieldError name="duration" error={fieldErrors.duration} />
+        </fieldset>
+        <div className="brew-field">
+          <label htmlFor="outcome">Brew result <span className="brew-optional">(optional)</span></label>
+          <select id="outcome" name="outcome" value={brew.outcome} onChange={changeField}>
+            <option value="">Choose a result</option>
+            {Object.entries(brewOutcomes).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
         </div>
         <div className="brew-field">
           <label htmlFor="tastingNote">
@@ -148,7 +296,7 @@ function BrewForm() {
             onChange={changeField}
           />
         </div>
-        <button className="brew-submit" type="submit">
+        <button className="brew-submit" type="submit" disabled={coffees === null}>
           {isSaving ? 'Saving…' : 'Save brew'}
         </button>
       </fieldset>
@@ -159,6 +307,11 @@ function BrewForm() {
         >
           {feedback.text}
         </p>
+      )}
+      {feedback?.coffeeId && (
+        <a className="brew-coffee-history-link" href={`/brews?coffee=${feedback.coffeeId}`}>
+          View this coffee’s brews
+        </a>
       )}
     </form>
   );

@@ -4,22 +4,29 @@ const path = require('node:path');
 const { openDatabase } = require('./brews');
 
 const brewMethods = new Set(['aeropress', 'espresso', 'pour-over', 'french-press']);
+const brewOutcomes = new Set(['needs-adjustment', 'getting-close', 'dialed-in']);
 const clientBuild = path.join(__dirname, '..', 'client', 'build');
 const clientIndex = path.join(clientBuild, 'index.html');
 
 function createApp(database) {
     const app = express();
     const insertBrew = database.prepare(`
-        INSERT INTO brews (method, coffee_grams, water_grams, yield_grams, grind_setting, tasting_note)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO brews (method, coffee_grams, water_grams, yield_grams, grind_setting, tasting_note,
+                           coffee_id, duration_seconds, outcome)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const listBrews = database.prepare(`
-        SELECT id, method, coffee_grams AS coffeeGrams, water_grams AS waterGrams, yield_grams AS yieldGrams,
-               grind_setting AS grindSetting, tasting_note AS tastingNote,
-               strftime('%Y-%m-%dT%H:%M:%SZ', logged_at) AS loggedAt
+        SELECT brews.id, brews.method, coffee_grams AS coffeeGrams, water_grams AS waterGrams, yield_grams AS yieldGrams,
+               grind_setting AS grindSetting, tasting_note AS tastingNote, coffee_id AS coffeeId, coffees.name AS coffeeName,
+               duration_seconds AS durationSeconds, outcome, strftime('%Y-%m-%dT%H:%M:%SZ', logged_at) AS loggedAt
         FROM brews
-        ORDER BY logged_at DESC, id DESC
+        LEFT JOIN coffees ON brews.coffee_id = coffees.id
+        ORDER BY logged_at DESC, brews.id DESC
     `);
+    const listCoffees = database.prepare('SELECT id, name FROM coffees ORDER BY name, id');
+    const getCoffee = database.prepare('SELECT id, name FROM coffees WHERE id = ?');
+    const findCoffeeByName = database.prepare('SELECT id, name FROM coffees WHERE name = ?');
+    const insertCoffee = database.prepare('INSERT INTO coffees (name) VALUES (?) ON CONFLICT(name) DO NOTHING');
 
     app.get('/test', (req, res) => {
         res.send('<h2>welcome to the test page</h2>');
@@ -32,8 +39,15 @@ function createApp(database) {
         res.set('Cache-Control', 'no-store').json({ brews: listBrews.all() });
     });
 
+    app.get('/api/coffees', (req, res) => {
+        res.set('Cache-Control', 'no-store').json({ coffees: listCoffees.all() });
+    });
+
     app.post('/api/brews', express.json({ limit: '16kb' }), (req, res) => {
-        const { method = 'aeropress', coffeeGrams, waterGrams, yieldGrams, grindSetting, tastingNote } = req.body ?? {};
+        const {
+            method = 'aeropress', coffeeGrams, waterGrams, yieldGrams, grindSetting, tastingNote,
+            coffeeId, coffeeName, durationSeconds, outcome,
+        } = req.body ?? {};
         if (!brewMethods.has(method)) {
             return res.status(400).json({ error: 'Choose a supported brew method.' });
         }
@@ -57,13 +71,39 @@ function createApp(database) {
             return res.status(400).json({ error: 'Enter a tasting note of up to 2,000 characters.' });
         }
 
+        if (coffeeId != null && (!Number.isSafeInteger(coffeeId) || coffeeId <= 0 || coffeeName != null)) {
+            return res.status(400).json({ error: 'Choose a saved coffee or enter a new coffee name.' });
+        }
+        const name = typeof coffeeName === 'string' ? coffeeName.trim() : '';
+        if (coffeeName != null && (!name || name.length > 120)) {
+            return res.status(400).json({ error: 'Enter a coffee name of 1 to 120 characters.' });
+        }
+        if (durationSeconds != null && (!Number.isSafeInteger(durationSeconds) || durationSeconds <= 0)) {
+            return res.status(400).json({ error: 'Enter a brew time greater than zero in whole seconds.' });
+        }
+        if (outcome != null && !brewOutcomes.has(outcome)) {
+            return res.status(400).json({ error: 'Choose a supported brew result.' });
+        }
+
         try {
+            let coffee = coffeeId == null ? null : getCoffee.get(coffeeId);
+            if (coffeeId != null && !coffee) {
+                return res.status(400).json({ error: 'That coffee could not be found. Choose a saved coffee.' });
+            }
+
+            database.exec('BEGIN IMMEDIATE;');
+            if (name) {
+                insertCoffee.run(name);
+                coffee = findCoffeeByName.get(name);
+            }
             const result = insertBrew.run(
                 method, coffeeGrams, isEspresso ? null : waterGrams, isEspresso ? yieldGrams : null,
-                grind, note.trim() || null
+                grind, note.trim() || null, coffee?.id ?? null, durationSeconds ?? null, outcome ?? null
             );
-            return res.status(201).json({ id: result.lastInsertRowid });
+            database.exec('COMMIT;');
+            return res.status(201).json({ id: result.lastInsertRowid, ...(coffee && { coffee }) });
         } catch (error) {
+            if (database.isTransaction) database.exec('ROLLBACK;');
             console.error('Could not save brew:', error);
             return res.status(500).json({ error: 'Could not save your brew. Please try again.' });
         }

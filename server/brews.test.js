@@ -28,13 +28,39 @@ test('saves and lists all supported brew methods and rejects invalid entries', a
 
         const post = (brew) => fetch(url, { ...options, body: JSON.stringify(brew) });
         const ids = [];
-        const espresso = { method: 'espresso', coffeeGrams: 18, yieldGrams: 36, grindSetting: '5' };
+        const espresso = {
+            method: 'espresso',
+            coffeeGrams: 18,
+            yieldGrams: 36,
+            grindSetting: '5',
+            coffeeName: 'House roast',
+            durationSeconds: 28,
+            outcome: 'getting-close',
+        };
+        let loggedCoffee;
         for (const brew of [validBrew, { ...validBrew, method: 'pour-over' },
             { ...validBrew, method: 'french-press' }, espresso]) {
             const created = await post(brew);
             assert.equal(created.status, 201);
-            ids.push((await created.json()).id);
+            const { id, coffee } = await created.json();
+            ids.push(id);
+            if (coffee) loggedCoffee = coffee;
         }
+        assert.equal(loggedCoffee.name, 'House roast');
+
+        const repeat = await post({
+            ...espresso, coffeeName: undefined, coffeeId: loggedCoffee.id, durationSeconds: 32, outcome: 'dialed-in',
+        });
+        assert.equal(repeat.status, 201);
+        const repeatBrew = await repeat.json();
+        assert.deepEqual(repeatBrew.coffee, loggedCoffee);
+        ids.push(repeatBrew.id);
+
+        const sameName = await post({ ...espresso, coffeeName: ' house roast ' });
+        assert.equal(sameName.status, 201);
+        const sameNameBrew = await sameName.json();
+        assert.deepEqual(sameNameBrew.coffee, loggedCoffee);
+        ids.push(sameNameBrew.id);
 
         const invalidBrews = [
             [{ ...validBrew, coffeeGrams: 0 }, /Coffee.*greater than 0 g/],
@@ -43,6 +69,11 @@ test('saves and lists all supported brew methods and rejects invalid entries', a
             [{ ...validBrew, method: 'drip' }, /supported brew method/],
             [{ ...validBrew, method: 'espresso' }, /Beverage yield.*greater than 0 g/],
             [{ ...espresso, yieldGrams: 0 }, /Beverage yield.*greater than 0 g/],
+            [{ ...validBrew, coffeeId: 999 }, /coffee could not be found/],
+            [{ ...espresso, coffeeName: '   ' }, /coffee name/],
+            [{ ...espresso, durationSeconds: 0 }, /brew time/],
+            [{ ...espresso, durationSeconds: 10.5 }, /brew time/],
+            [{ ...espresso, outcome: 'great' }, /supported brew result/],
         ];
         for (const [brew, message] of invalidBrews) {
             const rejected = await post(brew);
@@ -54,17 +85,30 @@ test('saves and lists all supported brew methods and rejects invalid entries', a
         assert.equal(history.status, 200);
         const { brews } = await history.json();
         assert.deepEqual(brews.map((brew) => brew.id), ids.toReversed());
-        assert.deepEqual(brews.map((brew) => brew.method), ['espresso', 'french-press', 'pour-over', 'aeropress']);
+        assert.deepEqual(brews.map((brew) => brew.method), [
+            'espresso', 'espresso', 'espresso', 'french-press', 'pour-over', 'aeropress',
+        ]);
         assert.equal(brews[0].waterGrams, null);
         assert.equal(brews[0].yieldGrams, 36);
-        assert.equal(brews[3].waterGrams, 210);
-        assert.equal(brews[3].yieldGrams, null);
+        assert.equal(brews[0].coffeeName, 'House roast');
+        assert.equal(brews[1].coffeeId, loggedCoffee.id);
+        assert.equal(brews[1].durationSeconds, 32);
+        assert.equal(brews[1].outcome, 'dialed-in');
+        assert.equal(brews[5].waterGrams, 210);
+        assert.equal(brews[5].yieldGrams, null);
+        assert.equal(brews[5].coffeeId, null);
         assert.match(brews[0].loggedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+        const coffeesResponse = await fetch(new URL('/api/coffees', url));
+        assert.deepEqual(await coffeesResponse.json(), { coffees: [loggedCoffee] });
 
         const reopened = openDatabase(dbPath);
         try {
-            const row = reopened.prepare('SELECT method, yield_grams FROM brews WHERE id = ?').get(ids[3]);
-            assert.deepEqual({ ...row }, { method: 'espresso', yield_grams: 36 });
+            const row = reopened.prepare(`
+                SELECT method, yield_grams, duration_seconds, coffee_id FROM brews WHERE id = ?
+            `).get(ids[3]);
+            assert.deepEqual({ ...row }, {
+                method: 'espresso', yield_grams: 36, duration_seconds: 28, coffee_id: loggedCoffee.id,
+            });
         } finally {
             reopened.close();
         }
@@ -111,6 +155,9 @@ test('migrates older AeroPress rows once without changing saved data', () => {
                     grind_setting: '32 clicks',
                     tasting_note: 'Citrus',
                     logged_at: '2026-12-05 18:01:00',
+                    coffee_id: null,
+                    duration_seconds: null,
+                    outcome: null,
                 }]);
             } finally {
                 upgraded.close();

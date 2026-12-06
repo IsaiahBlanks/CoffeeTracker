@@ -7,7 +7,7 @@ function openDatabase(filePath) {
     const database = new DatabaseSync(filePath);
 
     try {
-        database.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
+        database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; BEGIN IMMEDIATE;');
         migrateBrews(database);
         database.exec('COMMIT;');
         return database;
@@ -19,9 +19,26 @@ function openDatabase(filePath) {
 
 function migrateBrews(database) {
     const { user_version: version } = database.prepare('PRAGMA user_version').get();
-    if (version === 1) return;
-    if (version !== 0) throw new Error(`Unsupported brew database version: ${version}`);
+    if (version === 2) return;
+    if (version === 0) {
+        migrateAeroPressBrews(database);
+    } else if (version !== 1) {
+        throw new Error(`Unsupported brew database version: ${version}`);
+    }
 
+    database.exec(`
+        CREATE TABLE coffees (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(trim(name)) BETWEEN 1 AND 120)
+        ) STRICT;
+        ALTER TABLE brews ADD COLUMN coffee_id INTEGER REFERENCES coffees(id);
+        ALTER TABLE brews ADD COLUMN duration_seconds INTEGER CHECK (duration_seconds > 0);
+        ALTER TABLE brews ADD COLUMN outcome TEXT CHECK (outcome IN ('needs-adjustment', 'getting-close', 'dialed-in'));
+        PRAGMA user_version = 2;
+    `);
+}
+
+function migrateAeroPressBrews(database) {
     const legacyTable = database.prepare(`
         SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'brews'
     `).get();
@@ -55,7 +72,6 @@ function migrateBrews(database) {
             DROP TABLE legacy_brews;
         `);
     }
-    database.exec('PRAGMA user_version = 1;');
 }
 
 module.exports = { openDatabase };

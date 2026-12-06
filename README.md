@@ -1,6 +1,6 @@
 # Coffee Tracker
 
-Log AeroPress, espresso, pour-over, and French press brews and review them in Brew History. Track coffee weight, water input or espresso yield, grind setting, and an optional tasting note. Express saves brews in a local SQLite file.
+Log AeroPress, espresso, pour-over, and French press brews and review them in Brew History. Name each coffee or bag, then record brew time, coffee weight, water input or espresso yield, grind setting, and optional results and tasting notes. Filter Brew History by coffee to compare attempts. Express saves brews in a local SQLite file.
 
 ## Set up a fresh clone
 
